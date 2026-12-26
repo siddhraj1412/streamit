@@ -19,12 +19,12 @@ const defer=db.prepare(`insert into retries values(?,1,?+15000)
  on conflict(k) do update set failures=failures+1,due=?+min(3600000,15000*(1<<min(failures,8)))`)
 const retrySingle=new Set()
 // Space request starts evenly, including retries and interactive cache fills.
-const rate=Math.min(10,Math.max(1,Number(process.env.TMDB_PER_SECOND)||10))
-const minute=Math.max(1,Number(process.env.TMDB_PER_MINUTE)||600)
+const rate=Math.min(10,Math.max(1,Number(process.env.TMDB_PER_SECOND)||5))
+const minute=Math.max(1,Number(process.env.TMDB_PER_MINUTE)||300)
 const pace=Math.max(Math.ceil(60000/minute),Math.ceil(1000/rate))
 const stats={started:Date.now(),requests:0,statuses:{},networkErrors:0,peakPerSecond:0,pace}
 const starts=[]
-const maxInFlight=pace<200?20:4
+const maxInFlight=pace<200?8:4
 let consecutiveErrors=0
 let slowUntil=Number(db.prepare("select body from media where k='slowUntil'").get()?.body||0)
 const key=d=>d.media_type+'/'+d.id
