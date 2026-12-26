@@ -13,3 +13,4 @@ Streamit.zip
 *.sqlite-shm
 *.sqlite-wal
 
+dist/

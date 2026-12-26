@@ -21,7 +21,9 @@ function write(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{alert('S
 let saved=read('saved'),recent=read('recent'),featured=[],generation=0,timer
 const savedLabel=d=>saved.some(x=>key(x)===key(d))?icon('check')+'Saved':icon('plus')+'My List'
 const api=async path=>{
- const r=await fetch('/api/'+path)
+ const feeds=window.streamitFeeds
+ const url=!feeds?'/api/'+path:feeds.includes(path)?'/feeds/'+path.replaceAll('/','-')+'.json':'/api/catalog?route='+path.replace('?','&')
+ const r=await fetch(url)
  if(!r.ok)throw Object.assign(Error(),{retry:Number(r.headers.get('Retry-After'))})
  return r.json()
 }
