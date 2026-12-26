@@ -1,0 +1,15 @@
+.env*
+node_modules/
+*.log
+.qa/
+
+titles.sqlite
+
+media.sqlite*
+titles-next.sqlite
+.index-current
+.index.tmp
+Streamit.zip
+*.sqlite-shm
+*.sqlite-wal
+

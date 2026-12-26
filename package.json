@@ -1,0 +1,18 @@
+{
+  "name": "streamit",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "dev": "npm start",
+    "test": "node --test test/cache.test.mjs test/search.test.mjs",
+    "index": "node scripts/index.mjs",
+    "test:search": "node bench/search.mjs",
+    "test:media": "node bench/media.mjs",
+    "test:load": "node bench/load.mjs",
+    "prestart": "node scripts/ensure-index.mjs"
+  }
+}
