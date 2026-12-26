@@ -52,3 +52,9 @@ Choose a time limit and a mood on Home. The server ranks a rotating shortlist of
 Keep one server running for the 09:00 UTC daily refresh and paced import. Missed refreshes are queued on startup. The worker saves progress in media.sqlite, backs off on temporary errors and stops adding new backfill batches when free disk space falls below 5 GiB. BACKFILL=off disables scanning and repairs. Discovery uses up to 50,000 recent indexed details plus summary records to bound memory. The title search index is separate.
 
 See [zero-cost deployment](docs/DEPLOYMENT.md) for the persistent VM setup. Use npm run progress to compare current storage with a linear projection.
+
+## Vercel Hobby
+
+The GitHub deployment uses vercel.json to serve dist/ and api/catalog.js. Run node scripts/build-hosted.mjs to rebuild the static files locally. The hosted front page uses a snapshot. To refresh it from the local library, run node scripts/export-hosted.mjs, review seed/hosted.json and commit that file. Do not commit .env or SQLite files.
+
+Configure TMDB_API_KEY as a private production environment variable in Vercel and redeploy to enable live metadata. Without the key the API uses the smaller snapshot. The SQLite updater and its rate limiter run only on the local installation. Keep the hosted project personal and noncommercial on Hobby. Check the Vercel Usage dashboard because the free limits can interrupt service.

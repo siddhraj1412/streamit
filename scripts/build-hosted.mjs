@@ -2,6 +2,25 @@ import {cpSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs'
 import snapshot from '../seed/hosted.json' with {type:'json'}
 cpSync('public','dist',{recursive:true})
 mkdirSync('dist/feeds',{recursive:true})
+// Local profile hashes are private to SQLite. Use hosted person IDs for links.
+const leads=new Map()
+const pairs=[]
+const used=new Set()
+for(const d of snapshot.entries){
+ if(d.media_type!=='movie'||!d.poster_path||!d.runtime||!d.release_date||d.release_date>new Date().toISOString().slice(0,10))continue
+ const {id,title,media_type,poster_path,release_date,runtime}=d
+ const film={id,title,media_type,poster_path,release_date,runtime}
+ for(const c of d.cast.slice(0,4)){
+  if(!c.id||used.has(c.id))continue
+  const first=leads.get(c.id)
+  if(!first){leads.set(c.id,film);continue}
+  pairs.push({actor:c.name,slug:String(c.id),films:[first,film]})
+  used.add(c.id)
+  break
+ }
+ if(pairs.length===12)break
+}
+snapshot.fixed.pair={results:pairs}
 for(const [key,data] of Object.entries(snapshot.fixed)){
  writeFileSync('dist/feeds/'+key.replaceAll('/','-')+'.json',JSON.stringify(data))
 }
