@@ -6,7 +6,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env server.js",
+    "start": "node --env-file-if-exists=.env src/server.js",
     "dev": "npm start",
     "test": "node --test test/cache.test.mjs test/search.test.mjs test/backfill.test.mjs test/picker.test.mjs",
     "index": "node scripts/index.mjs",

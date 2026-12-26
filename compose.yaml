@@ -11,10 +11,10 @@ services:
       PORT: "3000"
       STREAMIT_HOST: "0.0.0.0"
       TMDB_API_KEY: ${TMDB_API_KEY:?Set TMDB_API_KEY in .env}
-      TMDB_PER_SECOND: ${TMDB_PER_SECOND:-5}
-      TMDB_PER_MINUTE: ${TMDB_PER_MINUTE:-300}
+      TMDB_PER_SECOND: ${TMDB_PER_SECOND:-10}
+      TMDB_PER_MINUTE: ${TMDB_PER_MINUTE:-600}
       BACKFILL: ${BACKFILL:-off}
-    command: ["sh","-c","node scripts/ensure-index.mjs && exec node server.js"]
+    command: ["sh","-c","node scripts/ensure-index.mjs && exec node src/server.js"]
     logging:
       options:
         max-size: 10m
@@ -27,7 +27,7 @@ services:
     environment:
       SITE_HOST: ${SITE_HOST:?Set SITE_HOST in .env}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - tls:/data
       - config:/config
 volumes:

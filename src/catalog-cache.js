@@ -1,5 +1,5 @@
 import {gzipSync} from 'node:zlib'
-import seed from './catalog.json' with {type:'json'}
+import seed from '../seed/catalog.json' with {type:'json'}
 
 export function encode(value){
  const data=Buffer.from(JSON.stringify(value))

@@ -13,7 +13,8 @@ const disk=statfsSync('.')
 const bytes=db.prepare('pragma page_count').get().page_count*db.prepare('pragma page_size').get().page_size
 const perTitle=bytes/Math.max(1,total-left)
 const freeGiB=disk.bsize*disk.bavail/2**30
-console.log({total,records,left,minimumDaysAtOnePerSecond:left/86400,minimumDaysAtTwoPerSecond:left/172800,minimumDaysAtFivePerSecond:left/432000,
+const importer=JSON.parse(db.prepare("select body from media where k='importStats'").get()?.body||"null")
+console.log({importer,total,records,left,minimumDaysAtOnePerSecond:left/86400,minimumDaysAtTwoPerSecond:left/172800,minimumDaysAtFivePerSecond:left/432000,minimumDaysAtTenPerSecond:left/864000,
  freeGiB,currentMediaMiB:bytes/2**20,bytesPerIndexedTitle:perTitle,projectedAdditionalGiB:left*perTitle/2**30,
  remainingAverageBudgetKiB:(freeGiB-5)*2**20/left})
 db.close()

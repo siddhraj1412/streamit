@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite'
 import {normalize} from './normalize.js'
-import highlights from './highlights.json' with {type:'json'}
-import catalog from './catalog.json' with {type:'json'}
+import highlights from '../seed/highlights.json' with {type:'json'}
+import catalog from '../seed/catalog.json' with {type:'json'}
 
 import {existsSync,readFileSync} from 'node:fs'
 export const indexFile=()=>existsSync('.index-current')&&readFileSync('.index-current','utf8')==='titles-next.sqlite'?'titles-next.sqlite':'titles.sqlite'

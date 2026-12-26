@@ -4,7 +4,7 @@ import {createGunzip} from 'node:zlib'
 import {createInterface} from 'node:readline'
 import {pipeline} from 'node:stream/promises'
 import {createWriteStream} from 'node:fs'
-import {normalize} from '../normalize.js'
+import {normalize} from '../src/normalize.js'
 mkdirSync('.qa',{recursive:true})
 const date=new Date(Date.now()-(new Date().getUTCHours()<9?86400000:0)).toISOString().slice(0,10).split('-')
 const stamp=[date[1],date[2],date[0]].join('_')

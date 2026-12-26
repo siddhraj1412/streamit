@@ -86,3 +86,17 @@ Run npm run test:live with the local server running and one active importer. The
 | Partial | 3 | 1000 | 3518 | 15 |
 
 All responses had results. All 5,000 exact queries and 2,560 of 3,000 partial queries returned the selected title on the first page. No provider pause was active at the end of any round. Measurements are local and do not guarantee sustained import throughput or public capacity.
+
+## Live search with the 10 starts per second ceiling
+
+The importer reached a rolling one-second peak of 10. Over the first 146 seconds of the final worker run, 660 requests started and 641 completed with HTTP 200. The others were still outstanding. There were no observed 429 responses or network errors in that interval. The average was about 4.5 starts per second. Provider latency and the 20-request concurrency cap limit sustained throughput.
+
+Three complete live suites used the same five exact and three partial query sets per suite. Each batch issued 1,000 concurrent searches without retries. The client reused up to 1,000 keep-alive sockets across batches in a suite. The first batch includes connection setup. Later batches benefit from connection reuse.
+
+| Completed suite | Nonempty responses | Exact p95 range (ms) | Partial p95 range (ms) | Concurrent title writes |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 8000 | 290 to 1141 | 707 to 866 | 24 |
+| 2 | 8000 | 249 to 999 | 573 to 691 | 6 |
+| 3 | 8000 | 178 to 2141 | 554 to 687 | 4 |
+
+Every exact query returned the selected title. Each suite returned the selected title for 2,560 of 3,000 partial inputs on the first page. The database can finish a write between fast bursts. Import activity is checked separately across each exact and partial group. One further attempt passed all exact searches but stopped because no title write overlapped that group. Earlier attempts included a Windows client port collision with fresh sockets and a per-round write assertion that failed during a short burst. These attempts are excluded from the completed suites. Run npm run test:live with the importer enabled and check npm run progress for the latest worker counters.

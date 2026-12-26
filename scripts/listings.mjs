@@ -1,5 +1,5 @@
 import {DatabaseSync} from 'node:sqlite'
-import {credits} from '../people.js'
+import {credits} from '../src/people.js'
 const db=new DatabaseSync('media.sqlite')
 db.exec('pragma busy_timeout=5000')
 const p=credits(db)

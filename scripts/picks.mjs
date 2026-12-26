@@ -1,4 +1,4 @@
-import catalog from '../highlights.json' with {type:'json'}
+import catalog from '../seed/highlights.json' with {type:'json'}
 import {writeFileSync} from 'node:fs'
 const groups={
  'Feel good':'Home Alone|Tangled|Kung Fu Panda|Ice Age|Free Guy|Night at the Museum|Toy Story 4|The Iron Giant|Robot Dreams|Gifted|Love, Simon',

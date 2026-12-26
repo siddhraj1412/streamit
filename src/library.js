@@ -4,8 +4,8 @@ import {DatabaseSync} from 'node:sqlite'
 import {fork} from 'node:child_process'
 import {statSync,existsSync,renameSync,writeFileSync} from 'node:fs'
 import {titleById,reopen,indexFile} from './search.js'
-import seed from './catalog.json' with {type:'json'}
-import highlights from './highlights.json' with {type:'json'}
+import seed from '../seed/catalog.json' with {type:'json'}
+import highlights from '../seed/highlights.json' with {type:'json'}
 const testing=process.env.STREAMIT_TEST==='1'
 const db=new DatabaseSync('media.sqlite')
 db.exec('pragma busy_timeout=5000;pragma journal_mode=wal;create table if not exists media(k text primary key,body text,updated integer);create table if not exists queue(k text primary key)')

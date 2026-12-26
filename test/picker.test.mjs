@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
-import {credits,personKey} from '../people.js'
+import {credits,personKey} from '../src/people.js'
 
 test('actor and co-director keep both roles, distinct people with the same name stay separate',()=>{
  const db=new DatabaseSync(':memory:')
@@ -20,7 +20,7 @@ test('actor and co-director keep both roles, distinct people with the same name 
 
 test('local picker only offers distinct movies matching the mood and time',async t=>{
  process.env.STREAMIT_TEST='1'
- const {local}=await import('../library.js')
+ const {local}=await import('../src/library.js')
  const params=new URLSearchParams()
  const ids=local('pick/90/35',params).results
  if(!ids.length)return t.skip('No indexed comedies available')

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {search} from '../search.js'
+import {search} from '../src/search.js'
 const find=(query,type='',page=1)=>search(new URLSearchParams({query,type,page})).results
 test('English, Unicode and partial inputs resolve locally',()=>{
  assert.ok(find('BREAKING bad','tv').some(d=>d.id===1396))

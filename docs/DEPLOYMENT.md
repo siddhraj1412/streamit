@@ -22,7 +22,7 @@ Run from D:\streamit in PowerShell. Replace the address and key path. Stop the l
 ```powershell
 $vm = 'ubuntu@YOUR_VM_IP'
 $key = 'C:\path\to\private-key'
-scp -i $key -r public scripts package.json *.js catalog.json highlights.json Caddyfile compose.yaml "${vm}:streamit/"
+scp -i $key -r public scripts src seed deploy package.json compose.yaml "${vm}:streamit/"
 ```
 
 To preserve existing progress, stop the local server and all writers first. On a fresh destination only, also transfer the closed database and active title index. If media.sqlite-wal exists, checkpoint it with SQLite or use SQLite backup before copying. Never copy a live database piecemeal.
@@ -53,8 +53,8 @@ TMDB_API_KEY=YOUR_NEW_KEY
 APP_UID=1000
 APP_GID=1000
 BACKFILL=off
-TMDB_PER_SECOND=5
-TMDB_PER_MINUTE=300
+TMDB_PER_SECOND=10
+TMDB_PER_MINUTE=600
 ```
 
 ```sh

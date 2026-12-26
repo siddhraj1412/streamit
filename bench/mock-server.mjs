@@ -1,7 +1,7 @@
 process.env.STREAMIT_TEST='1'
 import {Server} from 'node:http'
 import {setTimeout as delay} from 'node:timers/promises'
-import seed from '../catalog.json' with {type:'json'}
+import seed from '../seed/catalog.json' with {type:'json'}
 
 process.env.PORT='0'
 process.env.TMDB_API_KEY='mock'
@@ -21,5 +21,5 @@ const listen=Server.prototype.listen
 Server.prototype.listen=function(){
  return listen.call(this,{port:0,host:'127.0.0.1',backlog:arguments[0]?.backlog||2048},()=>process.send(this.address().port))
 }
-await import(process.argv[2]||'../server.js')
+await import(process.argv[2]||'../src/server.js')
 

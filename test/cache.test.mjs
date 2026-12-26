@@ -7,7 +7,7 @@ import {once} from 'node:events'
 import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as wait} from 'node:timers/promises'
 import {gunzipSync} from 'node:zlib'
-import {encode} from '../catalog-cache.js'
+import {encode} from '../src/catalog-cache.js'
 
 test('compressed and uncompressed versions agree',()=>{
  const cached=encode({results:[1,2,3]})

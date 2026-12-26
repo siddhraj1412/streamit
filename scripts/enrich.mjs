@@ -15,6 +15,6 @@ for(let page=1;page<=30;page++){
    map[media_type+'/'+d.id]={id:d.id,media_type,title:d.title,name:d.name,poster_path:d.poster_path,backdrop_path:d.backdrop_path,release_date:d.release_date,first_air_date:d.first_air_date,vote_average:d.vote_average}
   }
  }
- writeFileSync('highlights.json',JSON.stringify(map))
+ writeFileSync('seed/highlights.json',JSON.stringify(map))
  if(page%10===0)console.log(page,Object.keys(map).length)
 }

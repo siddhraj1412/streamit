@@ -1,9 +1,9 @@
 import {refill,repair} from './backfill.mjs'
-import {members,personKey} from '../people.js'
+import {members,personKey} from '../src/people.js'
 import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as wait} from 'node:timers/promises'
-import seed from '../catalog.json' with {type:'json'}
-import highlights from '../highlights.json' with {type:'json'}
+import seed from '../seed/catalog.json' with {type:'json'}
+import highlights from '../seed/highlights.json' with {type:'json'}
 const db=new DatabaseSync('media.sqlite')
 db.exec('pragma journal_mode=wal;pragma busy_timeout=5000;create table if not exists media(k text primary key,body text,updated integer);create table if not exists queue(k text primary key)')
 const save=db.prepare('insert or replace into media values(?,?,?)')
@@ -19,9 +19,12 @@ const defer=db.prepare(`insert into retries values(?,1,?+15000)
  on conflict(k) do update set failures=failures+1,due=?+min(3600000,15000*(1<<min(failures,8)))`)
 const retrySingle=new Set()
 // Space request starts evenly, including retries and interactive cache fills.
-const rate=Math.min(10,Math.max(1,Number(process.env.TMDB_PER_SECOND)||5))
-const minute=Math.max(1,Number(process.env.TMDB_PER_MINUTE)||300)
+const rate=Math.min(10,Math.max(1,Number(process.env.TMDB_PER_SECOND)||10))
+const minute=Math.max(1,Number(process.env.TMDB_PER_MINUTE)||600)
 const pace=Math.max(Math.ceil(60000/minute),Math.ceil(1000/rate))
+const stats={started:Date.now(),requests:0,statuses:{},networkErrors:0,peakPerSecond:0,pace}
+const starts=[]
+const maxInFlight=pace<200?20:4
 let consecutiveErrors=0
 let slowUntil=Number(db.prepare("select body from media where k='slowUntil'").get()?.body||0)
 const key=d=>d.media_type+'/'+d.id
@@ -48,7 +51,13 @@ async function sync(path){
   url.pathname=tmdb?'/3/person/'+tmdb:'/3/'+source
   url.searchParams.set('append_to_response',tmdb?'combined_credits':'credits')
  }
- const r=await fetch(url,{signal:AbortSignal.timeout(25000)})
+ const now=performance.now()
+ while(starts.length&&now-starts[0]>=1000)starts.shift()
+ starts.push(now)
+ stats.peakPerSecond=Math.max(stats.peakPerSecond,starts.length)
+ stats.requests++
+ const r=await fetch(url,{signal:AbortSignal.timeout(25000)}).catch(err=>{stats.networkErrors++;throw err})
+ stats.statuses[r.status]=(stats.statuses[r.status]||0)+1
  if(r.status===429||r.status===401||r.status===403){
   const seconds=Math.max(1,Number(r.headers.get('retry-after'))||((Date.parse(r.headers.get('retry-after'))-Date.now())/1000)||120)
   slowUntil=Date.now()+seconds*1000+3600000
@@ -130,7 +139,8 @@ let running=0,count=0
 const flight=new Set()
 const pool=k=>k.split('/season/')[0]
 async function launch(path){
- while(running>=4)await wait(100)
+ while(running>=maxInFlight)await wait(25)
+ while(starts.length&&performance.now()-starts.at(-1)<pace)await wait(1)
  if(pause())return
  running++;flight.add(pool(path))
  sync(path).catch(e=>{
@@ -165,6 +175,7 @@ if(process.argv.includes('--daily')){
 }
 if(process.argv.includes('--worker')){
  process.on('disconnect',()=>process.exit())
+ setInterval(()=>write('importStats',{...stats,at:Date.now()}),5000).unref()
  let due=0,scanAt=0,repairAt=0
  function daily(){
   const now=new Date()
@@ -185,13 +196,17 @@ if(process.argv.includes('--worker')){
    repair(db)
    repairAt=Date.now()+60000
   }
-  const row=ready.all(Date.now()).find(x=>!flight.has(pool(x.k)))
-  if(row)await launch(row.k)
-  else if(!running&&Date.now()>scanAt&&process.env.BACKFILL!=='off'){
-    const added=refill(db)
+  const jobsReady=ready.all(Date.now())
+  // Refill before the final requests drain so slow responses don't stall the next batch.
+  if(jobsReady.length<maxInFlight+8&&Date.now()>=scanAt&&process.env.BACKFILL!=='off'){
+   const added=refill(db)
    const next=JSON.parse(db.prepare("select body from media where k='cursor'").get()?.body||'{}').next||0
-   scanAt=Math.max(next,Date.now()+(added===false?60000:5000))
-  }else await wait(running?200:1500)
+   scanAt=Math.max(next,Date.now()+(added===false?60000:added?250:1000))
+   if(added&&!jobsReady.length)continue
+  }
+  const row=jobsReady.find(x=>!flight.has(pool(x.k)))
+  if(row)await launch(row.k)
+  else await wait(running?50:1000)
  }
 }
 while(running)await wait(200)
