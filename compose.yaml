@@ -1,0 +1,35 @@
+services:
+  app:
+    image: node:24-bookworm-slim
+    init: true
+    restart: unless-stopped
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      PORT: "3000"
+      STREAMIT_HOST: "0.0.0.0"
+      TMDB_API_KEY: ${TMDB_API_KEY:?Set TMDB_API_KEY in .env}
+      TMDB_PER_SECOND: ${TMDB_PER_SECOND:-5}
+      TMDB_PER_MINUTE: ${TMDB_PER_MINUTE:-300}
+      BACKFILL: ${BACKFILL:-off}
+    command: ["sh","-c","node scripts/ensure-index.mjs && exec node server.js"]
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80","443:443"]
+    environment:
+      SITE_HOST: ${SITE_HOST:?Set SITE_HOST in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls:/data
+      - config:/config
+volumes:
+  tls:
+  config:

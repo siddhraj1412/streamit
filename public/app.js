@@ -9,7 +9,7 @@ const paths={
  film:'M3 4h18v16H3zM7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4',
  tv:'M2 5h20v13H2zM8 21h8',star:'M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z'}
 const icon=k=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="${['play','star'].includes(k)?'currentColor':'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`
-const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const esc=s=>String(s??'').replaceAll('\u2014',' · ').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const img=(path,w=342)=>'https://image.tmdb.org/t/p/w'+(lite?(w>500?500:w>185?185:92):w)+path
 const title=d=>esc(d.title||d.name), year=d=>(d.release_date||d.first_air_date||'').slice(0,4)
 const type=d=>d.media_type|| (d.title?'movie':'tv'), key=d=>type(d)+'/'+d.id
@@ -30,6 +30,7 @@ const navIcons=['home','film','tv','discover','save','history']
 document.querySelectorAll('nav a').forEach((a,i)=>a.innerHTML=icon(navIcons[i])+a.textContent)
 $('#search').onclick=()=>{navigate('/#search');$('#query')?.focus()}
 document.onkeydown=e=>{
+ if(e.key==='Escape'&&playing&&!$('.expanded')&&!document.fullscreenElement){details(playing);return}
  if(e.key==='/'&&!modal.open&&e.target.tagName!=='INPUT'){e.preventDefault();$('#search').click()}
  if(e.key==='Escape'&&$('.expanded')){$('iframe').update({type:'vidrift:fullscreen',on:false});return}
  if(e.key==='Escape'&&!modal.open&&$('#query'))navigate('/#home')
@@ -120,16 +121,16 @@ async function personPage(path,tries=0){
  if(!person){location.replace(navigator.onLine?'/404.html':'/offline.html');return}
  const {name,profile_path,films}=person
  if(person.pending&&tries<8)setTimeout(()=>{if(id===generation)personPage(path,tries+1)},3500)
- document.title=name+' · Streamit'
+ document.title=name.replaceAll('\u2014',' · ')+' · Streamit'
  const lead=films.find(x=>x.backdrop_path)
  main.innerHTML=`<section class="detail person">${lead?'<img class="back" src="'+img(lead.backdrop_path,780)+'" alt="">':''}
  ${profile_path?'<img class="portrait" fetchpriority="high" src="'+img(profile_path,342)+'" alt="">':''}
  <article><label>${person.character==='Director'||person.character==='Creator'?person.character:'Film credits'}</label><h1>${esc(name)}</h1>
  <p>${films.length} ${films.length===1?'credit':'credits'} in Streamit · ${films.filter(x=>type(x)==='movie').length} movies · ${films.filter(x=>type(x)==='tv').length} series</p>
  ${person.biography?`<details class="bio"><summary>Biography</summary><p>${esc(person.biography)}</p></details>`:''}<button class="jump">Browse credits ↓</button></article></section>
- <section><div class="heading"><h2>Filmography</h2>${select('creditFilter',[['all','All titles'],['movie','Movies'],['tv','TV Shows'],['directed','Directed']])}</div><div class="grid"></div></section>`
+ <section><div class="heading"><h2>Filmography</h2><small>Most popular first</small>${select('creditFilter',[['all','All titles'],['movie','Movies'],['tv','TV Shows'],['directed','Directed']])}</div><div class="grid"></div></section>`
  $('.jump').onclick=()=>$('#creditFilter').scrollIntoView({block:'center'})
- const render=()=>$('.grid').innerHTML=cards(films.filter(x=>$('#creditFilter').value==='all'||type(x)===$('#creditFilter').value||($('#creditFilter').value==='directed'&&['Director','Creator'].includes(x.role))))||'No matching credits.'
+ const render=()=>$('.grid').innerHTML=cards(films.filter(x=>$('#creditFilter').value==='all'||type(x)===$('#creditFilter').value||($('#creditFilter').value==='directed'&&x.role?.split(' / ').some(r=>['Director','Creator'].includes(r)))))||'No matching credits.'
  $('#creditFilter').onchange=render;render()
 }
 function pairShelf(shared){
@@ -150,8 +151,8 @@ function pairShelf(shared){
     const {actor,slug,films}=pairs[index]
     const minutes=films.reduce((sum,x)=>sum+x.runtime,0)
     const link=location.origin+'/#pair/'+films.map(x=>x.id).join('/')
-    section.innerHTML=`<div class="double"><div><label>Double feature · ${Math.floor(minutes/60)}h ${minutes%60}m</label>
-     <h2>${actor?`One night with <a href="/person/${slug}">${esc(actor)}</a>`:'Two films for tonight'}</h2>
+    section.innerHTML=`<div class="double"><div><label>Two movies · ${Math.floor(minutes/60)}h ${minutes%60}m total</label>
+     <h2>${actor?`Both starring <a href="/person/${slug}">${esc(actor)}</a>`:'Two films for tonight'}</h2>
      <p>${films.map(x=>title(x)).join('  +  ')}</p>
      <div class="actions">${pairs.length>1?'<button class="primary" data-swap>Another pair</button>':''}<button data-copy>Copy link</button></div></div><div class="duo">${cards(films)}</div></div>`
     const swap=section.querySelector('[data-swap]')
@@ -215,9 +216,72 @@ function moodShelf(){
   controls.firstElementChild.click()
  }).catch(()=>row.parentElement.remove())
 }
+function nearHome(node,run){
+ if(!window.IntersectionObserver)return run()
+ const io=new IntersectionObserver(([entry])=>{
+  if(entry.isIntersecting){io.disconnect();if(node.isConnected)run()}
+ },{rootMargin:lite?'60px':'300px'})
+ io.observe(node)
+}
+function personalized(){
+ const watched=new Set([...recent,...saved].map(key).concat(read('finished')))
+ const seed=[...recent,...saved].find(x=>x.genres?.length||x.genre_ids?.length)
+ if(!seed)return
+ const genre=seed.genres?.[0]?.id||seed.genre_ids[0]
+ const row=rail((recent.includes(seed)?'Because you watched ':'Because you saved ')+title(seed),'save')
+ nearHome(row,async()=>{
+  try{
+   const {results}=await api('discover/'+type(seed)+'?with_genres='+genre)
+   const choices=results.filter(x=>!watched.has(key(x)))
+   if(!choices.length)row.parentElement?.remove()
+   else row.innerHTML=cards(choices)
+  }catch{row.parentElement?.remove()}
+ })
+}
+function homeChapters(id){
+ let index=0
+ function nextChapter(){
+  if(index===10||id!==generation)return
+  const more=document.createElement('button')
+  more.className='moreShelves'
+  more.textContent='Explore more collections'
+  main.append(more)
+  async function load(){
+   if(more.disabled||!more.isConnected)return
+   more.disabled=true
+   more.textContent='Loading collections…'
+   try{
+    const {chapter,shelves}=await api('shelves/'+index)
+    if(id!==generation)return
+    more.remove()
+    index++
+    if(shelves.length){
+     const heading=document.createElement('div')
+     heading.className='chapterLabel'
+     heading.textContent=String(index).padStart(2,'0')+' / '+chapter
+     main.append(heading)
+     for(const {name,results} of shelves){
+      const row=rail(esc(name),'film')
+      row.closest('section').classList.add('collectionRail')
+      nearHome(row,()=>{row.innerHTML=cards(results)})
+     }
+    }
+    nextChapter()
+   }catch{
+    more.disabled=false
+    more.textContent='Retry collections'
+   }
+  }
+  more.onclick=load
+  if(!lite&&window.IntersectionObserver)nearHome(more,load)
+ }
+ nextChapter()
+}
+
 async function home(){
  const id=generation
  main.innerHTML='<div id="hero"></div>'
+ quickPick()
  const jobs=[['Trending Now','trend','trending/all/week'],['Popular Movies','film','movie/popular'],['Popular TV Shows','tv','tv/popular'],['Top Rated Movies','star','rated/movie'],['Top Rated Series','star','rated/tv'],['Top Rated Anime','star','rated/anime']]
  if(recent.length){const row=rail('Continue Watching','play');row.classList.add('resumes');row.innerHTML=resumeCards()}
  const loadHero=async()=>{
@@ -228,15 +292,23 @@ async function home(){
   const row=rail(name,symbol,symbol==='trend')
   if(symbol==='trend'){
    row.classList.add('ranked')
+   personalized()
    pairShelf()
    tonight()
+   moodShelf()
   }
   const load=async()=>{
    if(id!==generation)return
    try{const data=await api(path)
     if(id!==generation)return
-    if(data.minimum)row.previousElementSibling.querySelector('h2').title='At least '+data.minimum+' votes'
+    if(data.minimum){
+     const note=document.createElement('small')
+     note.className='voteFloor'
+     note.textContent='At least '+data.minimum.toLocaleString('en-US')+' votes'
+     row.previousElementSibling.after(note)
+    }
     row.list=data.results.filter(x=>x.poster_path&&type(x)!=='person'&&!x.adult)
+    if(!row.list.length){row.closest('section').remove();return}
     row.innerHTML=cards(row.list.filter(x=>!row.tab||row.tab==='all'||type(x)===row.tab))
    }catch{row.innerHTML='<button data-retry>Retry loading titles</button>'}
   }
@@ -246,6 +318,7 @@ async function home(){
    observer.observe(row)
   }
  }
+ homeChapters(id)
 }
 const genres={28:'Action',12:'Adventure',16:'Animation',35:'Comedy',80:'Crime',99:'Documentary',18:'Drama',10751:'Family',14:'Fantasy',27:'Horror',9648:'Mystery',10749:'Romance',878:'Science Fiction',53:'Thriller',10759:'Action & Adventure',10765:'Sci-Fi & Fantasy',10764:'Reality'}
 const symbols={28:'💥',12:'🧭',16:'🎨',35:'😂',80:'🕵️',99:'🎥',18:'🎭',10751:'🏡',14:'🪄',27:'👻',9648:'🔎',10749:'💕',878:'🚀',53:'⚡',10759:'🗺️',10765:'🛸',10764:'📺'}
@@ -346,7 +419,7 @@ function route(){
  const match=location.pathname.match(/^\/(watch\/)?(tv|movie)\/(\d+)(?:\/(\d+)\/(\d+))?$/)
  const active=match?match[2]:r
  document.querySelectorAll('header a').forEach(a=>a.classList.toggle('current',a.hash==='#'+active))
- document.title='Streamit — Movies & TV Shows'
+ document.title='Streamit · Movies & TV Shows'
  window.scrollTo(0,0)
  if(location.pathname.startsWith('/person/'))return personPage(location.pathname.slice(1))
  const pair=r.match(/^pair\/(\d+)\/(\d+)$/)
@@ -395,14 +468,14 @@ async function mediaPage(path,watch,s,e){
  const info=[['Released',d.release_date||d.first_air_date],['Language',d.original_language?.toUpperCase()],['Status',d.status],[tv?'Creator':'Director',d.director],['Episodes',d.number_of_episodes]].filter(x=>x[1])
  const bg=d.backdrop_path?'<img class="back" src="'+img(d.backdrop_path,innerWidth>750?1280:780)+'" alt="">':''
  main.innerHTML=`<div class="crumb"><a href="#${type(d)}">${tv?'TV Shows':'Movies'}</a>${icon('next')}<button data-info="${path}">${title(d)}</button>${watch?icon('next')+'Watching':''}</div>
- ${watch?`<section class="theater"><iframe title="VidRift player" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+ ${watch?`<section class="theater watchPage"><iframe title="VidRift player" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
  <div class="heading"><h2>${title(d)}</h2><small id="now">${tv?'S'+s+' · E'+e:''}</small><button data-info="${path}">${icon('info')} Details</button></div></section>`:
  `<section class="detail">${bg}${poster}<article>
  <label>${tv?'TV SERIES':'MOVIE'}</label>
  <h1>${title(d)}</h1>${meta(d)}<p>${esc(d.overview)}</p>
  ${actions(d)}${d.trailer?'<button class="trailer">Watch trailer ↗</button>':''}</article></section>
- <section class="facts">${info.map(([k,v])=>`<div><small>${k}</small><strong>${d.directorSlug&&v===d.director?`<a class="director" href="/person/${d.directorSlug}">${esc(v)} ↗</a>`:esc(v)}</strong></div>`).join('')}</section>`}
- ${tv?`<section class="episodeSection"><div class="heading"><h2>Episodes</h2>
+ <section class="facts">${info.map(([k,v])=>`<div><small>${k}</small><strong>${d.directorSlug&&v===d.director?d.directors.map(p=>`<a class="director" href="/person/${p.slug}">${esc(p.name)} ↗</a>`).join(""):esc(v)}</strong></div>`).join('')}</section>`}
+ ${tv&&!watch?`<section class="episodeSection"><div class="heading"><h2>Episodes</h2>
  ${d.seasons?.length?select('season',d.seasons.filter(x=>x.season_number).map(x=>[x.season_number,'Season '+x.season_number])):'<input aria-label="Season" id="season" type="number" min="1" max="999" value="'+s+'">'}
  <input id="filterEpisodes" type="search" aria-label="Search episodes" placeholder="Find an episode"></div><div id="episodes"></div></section>`:''}
  ${d.cast?.length&&!watch?`<section><h2>Cast</h2><div class="cast">${d.cast.map(x=>`<a href="/person/${x.slug}"><div>${x.profile_path?'<img loading="lazy" src="'+img(x.profile_path,185)+'" alt="">':'<span>'+esc(x.name[0])+'</span>'}<strong>${esc(x.name)}</strong><small>${esc(x.character)}</small></div></a>`).join('')}</div></section>`:''}`
@@ -417,6 +490,7 @@ async function mediaPage(path,watch,s,e){
   if(time)frame.addEventListener('load',()=>frame.contentWindow?.postMessage({type:'vidrift:resume',currentTime:time},origin),{once:true})
   nativePlayer(frame)
   frame.src=origin+'/embed/'+path+(tv?'/'+s+'/'+e:'')+'?brandColor=c2ff53&exit=1&autonext=0&fs=parent&mobileSheets=fullscreen&uiScale='+(innerWidth<700?'0.85':'1')
+  return
  }
  if(tv){
   const box=$('#episodes'),season=$('#season'),filter=$('#filterEpisodes')
@@ -467,6 +541,10 @@ window.onmessage=e=>{
   playing.season=Number(m.season);playing.episode=Number(m.episode)
   history.replaceState({},'','/watch/'+key(playing)+'/'+playing.season+'/'+playing.episode)
   $('#now').textContent='S'+playing.season+' · E'+playing.episode
+ }
+ if(m.type==='vidrift:ended'||(m.type==='vidrift:progress'&&m.duration>0&&m.currentTime>=m.duration*.97)){
+  const watched=read('finished')
+  if(!watched.includes(key(playing)))write('finished',[key(playing),...watched].slice(0,500))
  }
  if(m.type==='vidrift:ended'){
   recent=recent.filter(x=>key(x)!==key(playing))
@@ -521,3 +599,72 @@ document.addEventListener('click',e=>{
  }
 })
 route()
+
+document.addEventListener('error',e=>{
+ const image=e.target
+ if(image.tagName!=='IMG'||image.classList.contains('missingArt'))return
+ if(image.closest('.ticket,.poster,.cast,.resumeTile,.upNext')){
+  image.src='/favicon.svg'
+  image.classList.add('missingArt')
+ }else image.hidden=true
+},true)
+
+function quickPick(){
+ const panel=document.createElement('section')
+ panel.className='pick'
+ panel.innerHTML=`<div class="pickBar">
+ <div class="pickTitle"><svg viewBox="0 0 44 44" aria-hidden="true"><path fill="currentColor" d="M21 1c2 15 5 18 21 21-16 2-19 5-21 21C18 27 15 24 0 22 15 19 18 16 21 1"/><circle cx="36" cy="7" r="4" fill="currentColor"/></svg>
+ <div><h2>One for tonight</h2><small>Set the time and mood. Get one movie.</small></div></div>
+ <div class="pickControls">
+ ${select('timeBudget',[[120,'Up to 2 hours'],[75,'75 min'],[90,'90 min'],[150,'2½ hours'],[240,'4 hours']])}
+ ${select('pickMood',[[0,'Any mood'],[35,'Make me laugh'],[53,'Keep me guessing'],[10749,'Romance'],[27,'Scare me'],[878,'Sci-fi'],[28,'Action'],[16,'Animation'],[18,'Drama']])}
+ <button class="primary" id="chooseFilm">Pick for me ${icon('next')}</button></div></div>
+ <div class="pickResult" aria-live="polite"></div>`
+ main.append(panel)
+ const time=$('#timeBudget'),mood=$('#pickMood'),output=panel.lastElementChild
+ time.setAttribute('aria-label','Maximum runtime')
+ mood.setAttribute('aria-label','Mood')
+ const seen=new Set()
+ let serial=0
+ async function choose(){
+  const request=++serial
+  const valid=()=>panel.isConnected&&request===serial
+  output.innerHTML='<div class="pickLoading">Choosing a movie…</div>'
+  try{
+   const {results}=await api('pick/'+time.value+'/'+mood.value)
+   if(!valid())return
+   const skip=new Set([...recent.map(key),...read('finished')])
+   const choices=results.filter(id=>!seen.has(id)&&!skip.has('movie/'+id))
+   if(!choices.length){
+    output.innerHTML='<p>No more matches. Try a different mood or allow more time.</p><button data-reset>Start over</button>'
+    return
+   }
+   const fromList=saved.find(x=>type(x)==='movie'&&choices.includes(x.id))
+   const id=fromList?.id||choices[Math.floor(Math.random()*Math.min(6,choices.length))]
+   const d=await api('movie/'+id)
+   if(!valid())return
+   if(!d.runtime||d.runtime>+time.value||(+mood.value&&!d.genres?.some(g=>g.id===+mood.value))){
+    seen.add(id)
+    output.innerHTML='<button data-another>Movie details changed. Try again</button>'
+    return
+   }
+   seen.add(id)
+   const end=new Date(Date.now()+d.runtime*60000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
+   const genre=d.genres?.find(g=>g.id===+mood.value)||d.genres?.[0]
+   output.innerHTML=`<div class="ticket">
+   <img alt="" src="${img(d.poster_path)}">
+   <div><small>${fromList?'From My List · ':''}${esc(genre?.name||'Movie')} · ${d.runtime} min · Ends at ${end}</small>
+   <h3>${title(d)} <span>${year(d)}</span></h3>
+   <p>${esc(d.overview||d.tagline||'')}</p>
+   <div class="actions"><button class="primary" data-play="${remember(d)}">${icon('play')}Watch now</button>
+   <button data-another>Another pick</button><button data-info="${key(d)}">Details</button></div></div></div>`
+   if(output.getBoundingClientRect().bottom>innerHeight-85)panel.scrollIntoView({block:"start"})
+  }catch{if(valid())output.innerHTML='<button data-another>Couldn’t load a pick. Try again</button>'}
+ }
+ $('#chooseFilm').onclick=choose
+ time.onchange=mood.onchange=()=>{if(output.childElementCount)choose()}
+ output.onclick=e=>{
+  if(e.target.closest('[data-reset]')){seen.clear();mood.value='0';time.value='120';choose()}
+  if(e.target.closest('[data-another]'))choose()
+ }
+}

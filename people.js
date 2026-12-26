@@ -1,50 +1,60 @@
 import {createHash} from 'node:crypto'
-export const personKey=x=>createHash('sha256').update(x.name+'|'+(x.profile_path||'')).digest('hex').slice(0,20)
+const hash=s=>createHash('sha256').update(s).digest('hex').slice(0,20)
+export const personKey=x=>hash(x.id?'tmdb/'+x.id:x.name+'|'+(x.profile_path||''))
+export function members(d){
+ const directors=d.directors?.length?d.directors:d.director?[{name:d.director,id:d.director_id}]:[]
+ return [...(d.cast||[]),...directors.map(p=>({...p,character:d.media_type==='tv'?'Creator':'Director'}))]
+}
 export function credits(db){
- db.exec('create table if not exists credits(person text, title text, role text, primary key(person,title));create index if not exists credit_title on credits(title);create table if not exists indexed(title text primary key,stamp integer)')
- db.exec(`create table if not exists changed(k text primary key);
+ db.exec(`create table if not exists credits(person text, title text, role text, primary key(person,title));
+ create index if not exists credit_title on credits(title);
+ create table if not exists indexed(title text primary key,stamp integer);
+ create table if not exists changed(k text primary key);
+ create table if not exists listings(k text primary key,body text);
+ create table if not exists aliases(old text primary key,person text);
  create trigger if not exists mark_title after insert on media
  when (new.k glob 'movie/[0-9]*' or new.k glob 'tv/[0-9]*') and new.k not like '%/season/%'
  begin insert or replace into changed values(new.k);end;`)
- if(!db.prepare("select 1 from indexed where title='v2'").get()){
-  db.exec("insert or ignore into changed select k from media where (k glob 'movie/[0-9]*' or k glob 'tv/[0-9]*') and k not like '%/season/%';insert into indexed values('v2',0)")
+ if(!db.prepare("select 1 from indexed where title='v3'").get()){
+  db.exec("begin immediate;insert or ignore into changed select k from media where (k glob 'movie/[0-9]*' or k glob 'tv/[0-9]*') and k not like '%/season/%';insert or ignore into indexed values('v3',0);commit")
  }
  const insert=db.prepare('insert or replace into credits values(?,?,?)')
- const mark=db.prepare('insert or replace into indexed values(?,?)')
+ const alias=db.prepare('insert or ignore into aliases values(?,?)')
+ const resolve=db.prepare('select person from aliases where old=?')
+ const listing=db.prepare('insert or replace into listings values(?,?)')
  const clear=db.prepare('delete from credits where title=?')
- const missing=db.prepare("select k,body,updated from changed join media using(k) limit 250")
- const done=db.prepare('delete from changed where k=? and exists(select 1 from media where k=? and updated=?)')
+ const missing=db.prepare('select k,body from changed join media using(k) limit 32')
+ const done=db.prepare('delete from changed where k=?')
  function update(){
-  const rows=missing.all()
-  if(!rows.length)return
+  if(!db.prepare('select 1 from changed limit 1').get())return
   db.exec('begin immediate')
   try{
-   for(const {k,body,updated} of rows){
+   for(const {k,body} of missing.all()){
     clear.run(k)
-    for(const c of members(JSON.parse(body)))insert.run(personKey(c),k,c.character||'')
-    done.run(k,k,updated)
-    mark.run(k,updated)
+    const d=JSON.parse(body)
+    const roles=new Map()
+    for(const c of members(d)){
+     const id=personKey(c)
+     if(c.id)alias.run(personKey({...c,id:null}),id)
+     roles.set(id,[roles.get(id),c.character].filter(Boolean).join(' / '))
+    }
+    for(const [id,role] of roles)insert.run(id,k,role)
+    const {id,title,name,media_type,poster_path,backdrop_path,release_date,first_air_date,runtime,popularity,vote_count,vote_average,original_language}=d
+    listing.run(k,JSON.stringify({id,title,name,media_type,poster_path,backdrop_path,release_date,first_air_date,runtime,popularity,vote_count,vote_average,original_language,genre_ids:d.genres?.map(g=>g.id)}))
+    done.run(k)
    }
    db.exec('commit')
   }catch(e){db.exec('rollback');throw e}
  }
- while(db.prepare('select 1 from changed limit 1').get())update()
- const read=db.prepare('select body,role from credits join media on k=title where person=?')
- return id=>{
-  let rows=read.all(id)
-  update();rows=read.all(id)
-  let person
-  const films=rows.map(({body,role})=>{
-   const d=JSON.parse(body)
-   person??=members(d).find(x=>personKey(x)===id)
-   const {id:tmdb,title,name,media_type,poster_path,backdrop_path,release_date,first_air_date}=d
-   return {id:tmdb,title,name,media_type,poster_path,backdrop_path,release_date,first_air_date,role}
-  }).sort((a,b)=>(b.release_date||b.first_air_date||'').localeCompare(a.release_date||a.first_air_date||''))
+ const read=db.prepare('select body,role from credits join listings on k=title where person=?')
+ const lookup=id=>{
+  const films=read.all(id).map(({body,role})=>({...JSON.parse(body),role}))
+  if(!films.length)return null
+  const first=db.prepare('select body from credits join media on k=title where person=? limit 1').get(id)
+  const person=members(JSON.parse(first.body)).find(x=>personKey(x)===id)
   return person?{...person,films}:null
  }
-}
-export function members(d){
- const people=[...(d.cast||[])]
- if(d.director)people.push({name:d.director,id:d.director_id,character:d.media_type==='tv'?'Creator':'Director'})
- return people
+ lookup.resolve=id=>resolve.get(id)?.person||id
+ lookup.update=update
+ return lookup
 }

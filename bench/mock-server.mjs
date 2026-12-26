@@ -7,6 +7,7 @@ process.env.PORT='0'
 process.env.TMDB_API_KEY='mock'
 let calls=[],active=0,peak=0
 const payload=JSON.stringify({results:seed['trending/all/week'],total_pages:10})
+process.on('test-upstream',()=>calls.push(performance.now()))
 globalThis.fetch=async url=>{
  calls.push(performance.now())
  peak=Math.max(++active,peak)
@@ -18,7 +19,7 @@ globalThis.fetch=async url=>{
 process.on('message',()=>process.send({calls,peak,rss:Math.round(process.memoryUsage().rss/1048576),cpu:process.cpuUsage()}))
 const listen=Server.prototype.listen
 Server.prototype.listen=function(){
- return listen.call(this,0,'127.0.0.1',2048,()=>process.send(this.address().port))
+ return listen.call(this,{port:0,host:'127.0.0.1',backlog:arguments[0]?.backlog||2048},()=>process.send(this.address().port))
 }
 await import(process.argv[2]||'../server.js')
 

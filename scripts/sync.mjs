@@ -1,4 +1,4 @@
-import {refill} from './backfill.mjs'
+import {refill,repair} from './backfill.mjs'
 import {members,personKey} from '../people.js'
 import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as wait} from 'node:timers/promises'
@@ -10,8 +10,20 @@ const save=db.prepare('insert or replace into media values(?,?,?)')
 const write=(k,v)=>save.run(k,JSON.stringify(v),Date.now())
 const queue=db.prepare('delete from queue where k=?')
 const existing=db.prepare('select updated from media where k=?')
+db.exec(`create table if not exists retries(k text primary key, failures integer, due integer);
+create trigger if not exists clear_retry after delete on queue
+begin delete from retries where k=old.k;end;`)
+const ready=db.prepare(`select q.k from queue q left join retries r using(k)
+ where r.due is null or r.due<=? order by q.rowid limit 300`)
+const defer=db.prepare(`insert into retries values(?,1,?+15000)
+ on conflict(k) do update set failures=failures+1,due=?+min(3600000,15000*(1<<min(failures,8)))`)
 const retrySingle=new Set()
-const pace=Math.max(450,Math.ceil(60000/(Number(process.env.TMDB_PER_MINUTE)||135)),Math.ceil(1000/(Number(process.env.TMDB_PER_SECOND)||3)))
+// Space request starts evenly, including retries and interactive cache fills.
+const rate=Math.min(10,Math.max(1,Number(process.env.TMDB_PER_SECOND)||5))
+const minute=Math.max(1,Number(process.env.TMDB_PER_MINUTE)||300)
+const pace=Math.max(Math.ceil(60000/minute),Math.ceil(1000/rate))
+let consecutiveErrors=0
+let slowUntil=Number(db.prepare("select body from media where k='slowUntil'").get()?.body||0)
 const key=d=>d.media_type+'/'+d.id
 async function sync(path){
  const slug=path.startsWith('person/')?path.split('/')[1]:null
@@ -26,7 +38,8 @@ async function sync(path){
  }
  const batch=path.match(/^tv\/(\d+)\/season\//)
  const root=batch?'tv/'+batch[1]:path
- const group=batch&&!retrySingle.has(path)?db.prepare("select k from queue where k glob ? order by rowid limit 15").all(root+'/season/*').map(x=>x.k):[]
+ const group=batch&&!retrySingle.has(path)?db.prepare("select k from queue where k glob ? and k not in (select k from retries) order by rowid limit 15").all(root+'/season/*').map(x=>x.k):[]
+ if(!group.includes(path))group.length=0
  const url=new URL('https://api.themoviedb.org/3/'+(group.length>1?root:path))
  if(group.length>1)url.searchParams.set('append_to_response',group.map(x=>x.slice(root.length+1)).join(','))
  url.searchParams.set('api_key',process.env.TMDB_API_KEY)
@@ -38,16 +51,19 @@ async function sync(path){
  const r=await fetch(url,{signal:AbortSignal.timeout(25000)})
  if(r.status===429||r.status===401||r.status===403){
   const seconds=Math.max(1,Number(r.headers.get('retry-after'))||((Date.parse(r.headers.get('retry-after'))-Date.now())/1000)||120)
-  write('pause',Date.now()+seconds*1000)
+  slowUntil=Date.now()+seconds*1000+3600000
+  write('slowUntil',slowUntil)
+  write('pause',Math.max(read('pause')||0,Date.now()+seconds*1000))
   throw Error('Paused by provider')
  }
- if(r.status===404){queue.run(path);return}
+ if(r.status===404){consecutiveErrors=0;retrySingle.delete(path);queue.run(path);return}
  if(!r.ok)throw Error(String(r.status))
+ consecutiveErrors=0
  const d=await r.json()
  if(group.length>1){
   for(const k of group){
    const season=d[k.slice(root.length+1)]
-   if(season?.episodes){
+   if(season?.episodes?.length){
     write(k,{episodes:episodes(season)})
     queue.run(k)
    }else retrySingle.add(k)
@@ -60,11 +76,12 @@ async function sync(path){
    if(candidate?.id){write('identity/'+slug,candidate.id);return}
    write(path,{});queue.run(path);return
   }
-  const combined=d.combined_credits||{}
-  const films=[...(combined.cast||[]),...(combined.crew||[]).filter(x=>['Director','Creator'].includes(x.job))]
+  const combined=d.combined_credits
+  if(!combined?.cast||!combined?.crew)throw Error('Missing credits')
+  const films=[...(combined.cast||[]),...(combined.crew||[])]
    .filter(x=>!x.adult&&['movie','tv'].includes(x.media_type)&&(x.name||x.title))
-   .map(({id,title,name,media_type,poster_path,backdrop_path,first_air_date,release_date,character,job})=>({id,title,name,media_type,poster_path,backdrop_path,first_air_date,release_date,role:character||job}))
-  write(path,{name:d.name,profile_path:d.profile_path||who.profile_path,biography:d.biography,films})
+   .map(({id,title,name,media_type,poster_path,backdrop_path,first_air_date,release_date,character,job,popularity,vote_count})=>({popularity,vote_count,id,title,name,media_type,poster_path,backdrop_path,first_air_date,release_date,role:character||job}))
+  write(path,{ranked:true,name:d.name,profile_path:d.profile_path||who.profile_path,biography:d.biography,films})
   queue.run(path);return
  }
  if(d.results){
@@ -78,23 +95,29 @@ async function sync(path){
  else if(d.id&&!d.adult){
   for(let n=1;n<=5;n++){
    const season=d['season/'+n]
-   if(season?.episodes)write(path+'/season/'+n,{episodes:episodes(season)})
+   if(season?.episodes?.length){
+    const k=path+'/season/'+n
+    write(k,{episodes:episodes(season)})
+    queue.run(k)
+   }
   }
   for(const s of d.seasons||[]){
    const k=path+'/season/'+s.season_number
-   if(s.season_number>5&&s.episode_count&&(!existing.get(k)||s.season_number===d.number_of_seasons))db.prepare('insert or ignore into queue values(?)').run(k)
+   if(s.season_number>0&&s.episode_count&&(!existing.get(k)||(!d['season/'+s.season_number]?.episodes?.length&&s.season_number===d.number_of_seasons)))db.prepare('insert or ignore into queue values(?)').run(k)
   }
   const {id,title,name,overview,poster_path,backdrop_path,release_date,first_air_date,vote_average,genres,runtime,number_of_seasons,number_of_episodes,original_language,status,tagline,seasons}=d
   write(path,{id,title,name,overview,poster_path,backdrop_path,release_date,first_air_date,vote_average,genres,runtime,number_of_seasons,number_of_episodes,original_language,status,tagline,
    media_type:path.split('/')[0],seasons:seasons?.map(({season_number,name,episode_count})=>({season_number,name,episode_count})),
+   directors:(d.created_by?.length?d.created_by:(d.credits?.crew||[]).filter(p=>p.job==='Director')).map(({id,name,profile_path})=>({id,name,profile_path})),
    director_id:d.created_by?.[0]?.id||d.credits?.crew?.find(p=>p.job==='Director')?.id,
-   vote_count:d.vote_count,
+   popularity:d.popularity,vote_count:d.vote_count,
    director:d.created_by?.[0]?.name||d.credits?.crew?.find(p=>p.job==='Director')?.name,
    cast:d.credits?.cast?.map(({id,name,character,profile_path})=>({id,name,character,profile_path})),
    similar:d.similar?.results?.filter(x=>x.poster_path&&!x.adult).slice(0,12),
    trailers:d.videos?.results?.filter(x=>x.type==='Trailer'&&x.site==='YouTube').map(({key,name,official})=>({key,name,official})),
    trailer:d.videos?.results?.find(x=>x.type==='Trailer'&&x.site==='YouTube')?.key})
  }
+ else if(!d.id)throw Error('Provider returned incomplete metadata')
  queue.run(path)
 }
 function episodes(d){return d.episodes.map(({name,overview,episode_number,still_path,runtime,air_date})=>({name,overview,episode_number,still_path,runtime,air_date}))}
@@ -107,12 +130,23 @@ let running=0,count=0
 const flight=new Set()
 const pool=k=>k.split('/season/')[0]
 async function launch(path){
- while(running>=3)await wait(100)
+ while(running>=4)await wait(100)
  if(pause())return
  running++;flight.add(pool(path))
- sync(path).catch(async e=>{console.warn(path,e.message);if(!pause()){await wait(15000);queue.run(path)}}).finally(()=>{running--;flight.delete(pool(path))})
+ sync(path).catch(e=>{
+  console.warn(path,e.message)
+  if(!pause()){
+   defer.run(path,Date.now(),Date.now())
+   if(++consecutiveErrors>=4){
+    consecutiveErrors=0
+    write('pause',Date.now()+30000)
+    slowUntil=Math.max(slowUntil,Date.now()+300000)
+    write('slowUntil',slowUntil)
+   }
+  }
+ }).finally(()=>{running--;flight.delete(pool(path))})
  if(++count%25===0)console.log('Requests',count)
- await wait(Math.max(1000,Math.ceil(60000/(Number(process.env.TMDB_PER_MINUTE)||135)),Math.ceil(1000/(Number(process.env.TMDB_PER_SECOND)||3))))
+ await wait(Date.now()<slowUntil?Math.max(2000,pace):pace)
 }
 if(!process.env.TMDB_API_KEY)throw Error('Missing key')
 if(process.argv.includes('--warm')){
@@ -120,17 +154,18 @@ if(process.argv.includes('--warm')){
  for(const {k} of rows){
   if(!existing.get(k))db.prepare('insert or ignore into queue values(?)').run(k)
  }
- write('daily',Date.now())
 }
 if(process.argv.includes('--daily')){
+ const push=db.prepare('insert or ignore into queue values(?)')
  for(const path of jobs){
   if(existing.get(path)?.updated>Date.now()-20*3600000)continue
-  await launch(path)
+  push.run(path)
+  if(!pause())await launch(path)
  }
 }
 if(process.argv.includes('--worker')){
  process.on('disconnect',()=>process.exit())
- let due=0,scanAt=0
+ let due=0,scanAt=0,repairAt=0
  function daily(){
   const now=new Date()
   due=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1,9)
@@ -140,25 +175,22 @@ if(process.argv.includes('--worker')){
   db.exec('begin immediate')
   const push=db.prepare('insert or ignore into queue(rowid,k) select coalesce(min(rowid),0)-1,? from queue')
   for(const path of [...jobs].reverse())push.run(path)
-  // Extend the original twelve-credit records gradually alongside new releases.
-  const upgrade=db.prepare("select k from media where (k glob 'movie/[0-9]*' or k glob 'tv/[0-9]*') and k not like '%/season/%' and json_array_length(body,'$.cast')=12 and json_extract(body,'$.cast[0].id') is null limit 250")
-  for(const {k} of upgrade.all())db.prepare('insert or ignore into queue values(?)').run(k)
   write('daily',last)
   db.exec('commit')
  }
  for(;;){
   if(Date.now()>=due)daily()
   if(pause()){await wait(5000);continue}
-  const row=db.prepare('select k from queue order by rowid limit 300').all().find(x=>!flight.has(pool(x.k)))
+  if(Date.now()>=repairAt&&process.env.BACKFILL!=='off'){
+   repair(db)
+   repairAt=Date.now()+60000
+  }
+  const row=ready.all(Date.now()).find(x=>!flight.has(pool(x.k)))
   if(row)await launch(row.k)
   else if(!running&&Date.now()>scanAt&&process.env.BACKFILL!=='off'){
+    const added=refill(db)
    const next=JSON.parse(db.prepare("select body from media where k='cursor'").get()?.body||'{}').next||0
-   scanAt=Math.max(next,Date.now()+5000)
-   if(next<=Date.now()){
-    refill(db)
-    const updateCursor=db.prepare('update media set body=? where k=?')
-    updateCursor.run(JSON.stringify({...JSON.parse(db.prepare("select body from media where k='cursor'").get().body),next:Date.now()+30000}), 'cursor')
-   }
+   scanAt=Math.max(next,Date.now()+(added===false?60000:5000))
   }else await wait(running?200:1500)
  }
 }

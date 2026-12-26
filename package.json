@@ -8,9 +8,12 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "dev": "npm start",
-    "test": "node --test test/cache.test.mjs test/search.test.mjs",
+    "test": "node --test test/cache.test.mjs test/search.test.mjs test/backfill.test.mjs test/picker.test.mjs",
     "index": "node scripts/index.mjs",
+    "test:live": "node --env-file-if-exists=.env bench/live.mjs",
     "test:search": "node bench/search.mjs",
+    "progress": "node scripts/progress.mjs",
+    "test:bursts": "node bench/bursts.mjs",
     "test:media": "node bench/media.mjs",
     "test:load": "node bench/load.mjs",
     "prestart": "node scripts/ensure-index.mjs"

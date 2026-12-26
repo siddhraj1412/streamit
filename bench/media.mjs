@@ -7,9 +7,10 @@ const db=new DatabaseSync('media.sqlite',{readOnly:true})
 function complete(d){
  return !d.pending&&d.title&&d.overview&&d.release_date&&d.runtime>0&&d.director&&d.genres?.length&&d.poster_path&&d.backdrop_path&&d.cast?.some(c=>c.name)&&/^[a-zA-Z0-9_-]{11}$/.test(d.trailer||'')
 }
-const movies=db.prepare("select k,body from media where k glob 'movie/[0-9]*' order by k").all().filter(x=>complete(JSON.parse(x.body))).slice(0,1000).map(x=>x.k)
+const offset=1000*Number(process.env.BURST_INDEX||0)
+const movies=db.prepare("select k,body from media where k glob 'movie/[0-9]*' order by k").iterate().filter(x=>complete(JSON.parse(x.body))).drop(offset).take(1000).map(x=>x.k).toArray()
 assert.equal(new Set(movies).size,1000)
-const seasons=db.prepare("select k path from media where k glob 'tv/*/season/*' and json_array_length(body,'$.episodes')>0 limit 1000").all().map(x=>x.path)
+const seasons=db.prepare("select k path from media where k glob 'tv/*/season/*' and json_array_length(body,'$.episodes')>0 order by k limit 1000 offset ?").all(offset).map(x=>x.path)
 db.close()
 const discover=[]
 for(const type of ['movie','tv']){
@@ -27,7 +28,7 @@ try{
  for(const [name,paths] of Object.entries({movies,seasons,discover})){
   assert.equal(new Set(paths).size,1000)
   const times=[],start=performance.now()
-  let ok=0,full=0,nonempty=0
+  let ok=0,full=0,nonempty=0,noMatch=0,beyondLast=0
   await Promise.all(Array.from({length:1000},(_,i)=>new Promise((resolve,reject)=>{
    const path=paths[i%paths.length]
    get({hostname:'127.0.0.1',port,agent,path:'/api/'+path,timeout:45000},r=>{
@@ -40,13 +41,19 @@ try{
      if(r.statusCode===200&&(name==='movies'?d.id===Number(path.split('/')[1])&&complete(d):name==='seasons'?d.episodes?.length:Array.isArray(d.results)))ok++
      if(!d.pending)full++
      if(d.results?.length)nonempty++
+     else if(name==='discover'){
+      if(d.total_results===0)noMatch++
+      else if(+new URLSearchParams(path.split('?')[1]).get('page')>d.total_pages)beyondLast++
+     }
      resolve()
     })
    }).on('error',reject).on('timeout',function(){this.destroy(Error('timeout'))})
   })))
   child.send('stats')
   const [{calls,rss}]=await once(child,'message')
-  console.log({name,distinct:new Set(paths).size,ok,full,nonempty,p95:Math.round(times[949]),rss,upstream:calls.length})
+  times.sort((a,b)=>a-b)
+  console.log({name,distinct:new Set(paths).size,ok,full,nonempty,noMatch,beyondLast,p95:Math.round(times[949]),rss,upstream:calls.length})
+  if(name==='discover')assert.equal(nonempty+noMatch+beyondLast,1000)
   assert.equal(full,1000)
   assert.equal(ok,1000)
   assert.equal(calls.length,0)

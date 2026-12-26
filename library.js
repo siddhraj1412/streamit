@@ -1,3 +1,4 @@
+import {rated,chaptersFor} from './shelves.js'
 import {credits,personKey} from './people.js'
 import {DatabaseSync} from 'node:sqlite'
 import {fork} from 'node:child_process'
@@ -9,17 +10,29 @@ const testing=process.env.STREAMIT_TEST==='1'
 const db=new DatabaseSync('media.sqlite')
 db.exec('pragma busy_timeout=5000;pragma journal_mode=wal;create table if not exists media(k text primary key,body text,updated integer);create table if not exists queue(k text primary key)')
 const person=credits(db)
+const pending=db.prepare('select 1 from changed limit 1')
+setInterval(()=>{
+ if(!pending.get())return
+ try{person.update();if(!pending.get()&&library.length<100)next=0}catch(e){console.error(e.message)}
+},100).unref()
 const get=db.prepare('select body,updated from media where k=?')
 const enqueue=db.prepare('insert or ignore into queue(rowid,k) select coalesce(min(rowid),0)-1,? from queue having count(*)<5000')
 const base=new Map()
 for(const d of [...Object.values(highlights),...Object.values(seed).flat()])base.set(d.media_type+'/'+d.id,d)
-let library=[],next=0
+let baseListing=new Map()
+let library=[],next=0,chapters
 const orderings=new Map()
 function refresh(){
  if(Date.now()<next)return
  const map=new Map(base)
  for(const row of db.prepare("select k,body from media where k glob 'summary/*'").iterate())map.set(row.k.slice(8),JSON.parse(row.body))
+ for(const {k,body} of db.prepare("select k,body from listings order by rowid desc limit 50000").iterate()){
+  const d=JSON.parse(body)
+  if(d.poster_path)map.set(k,{...d,...map.get(k),runtime:d.runtime})
+ }
+ baseListing=map
  library=[...map.values()].filter(x=>x.poster_path&&!x.adult&&['movie','tv'].includes(x.media_type))
+ chapters=null
  orderings.clear()
  next=Date.now()+600000
 }
@@ -37,7 +50,10 @@ function discover(type,p){
   else rows.sort((a,b)=>(b.popularity||0)-(a.popularity||0))
   orderings.set(order,rows)
  }
- const list=orderings.get(order).filter(d=>(!year||date(d).startsWith(year))&&(!genre||d.genre_ids?.includes(genre))&&(!min||d.vote_average>=min))
+ const bucket=order+'/'+genre
+ if(genre&&!orderings.has(bucket)&&orderings.size<180)orderings.set(bucket,orderings.get(order).filter(d=>d.genre_ids?.includes(genre)))
+ const pool=orderings.get(bucket)||(genre?orderings.get(order).filter(d=>d.genre_ids?.includes(genre)):orderings.get(order))
+ const list=pool.filter(d=>(!year||date(d).startsWith(year))&&(!min||d.vote_average>=min))
  const page=Number(p.get('page')||1)
  return {results:list.slice((page-1)*20,page*20),total_pages:Math.ceil(list.length/20),total_results:list.length}
 }
@@ -66,32 +82,69 @@ export function local(path,p){
  }
  if(type==='discover')return discover(id,p)
  if(type==='person'){
-  const base=person(id)
+  const resolved=person.resolve(id)
+  path='person/'+resolved
+  const base=person(resolved)
   const row=get.get(path)
   if(!base&&!row)return null
   if(!row||row.updated<Date.now()-7*86400000)schedule(path)
-  if(!row)return {...base,pending:!testing&&!!process.env.TMDB_API_KEY&&process.env.SYNC!=='off'}
-  const fresh=JSON.parse(row.body)
-  const unique=new Map([...(base?.films||[]),...(fresh.films||[])].map(d=>[d.media_type+'/'+d.id,d]))
-  const films=[...unique.values()].sort((a,b)=>(b.release_date||b.first_air_date||'').localeCompare(a.release_date||a.first_air_date||''))
-  return {...base,...fresh,films}
- }
- if(type==='rated'){
+  const fresh=row?JSON.parse(row.body):{}
+  const pending=!fresh.ranked&&!!base&&!testing&&!!process.env.TMDB_API_KEY&&process.env.SYNC!=='off'
+  if(row&&pending)schedule(path)
   refresh()
-  const minimum={movie:1000,tv:500,anime:200}[id]
-  const list=library.filter(d=>d.vote_count>=minimum&&(id==='anime'?d.original_language==='ja'&&d.genre_ids?.includes(16):d.media_type===id))
-  return {minimum,results:list.sort((a,b)=>b.vote_average-a.vote_average).slice(0,24)}
+  const unique=new Map()
+  for(const d of [...(base?.films||[]),...(fresh.films||[])]){
+   const k=d.media_type+'/'+d.id
+   const prev=unique.get(k)
+   const role=[...new Set([prev?.role,d.role].filter(Boolean).flatMap(x=>x.split(' / ')))].join(' / ')
+   unique.set(k,{...prev,...d,role,poster_path:d.poster_path||prev?.poster_path})
+  }
+  const films=[...unique.values()]
+  for(const film of films){
+   const item=baseListing.get(film.media_type+'/'+film.id)
+   film.popularity??=item?.popularity||0
+   film.vote_count??=item?.vote_count||0
+  }
+  films.sort((a,b)=>b.popularity-a.popularity||b.vote_count-a.vote_count||(b.release_date||b.first_air_date||'').localeCompare(a.release_date||a.first_air_date||''))
+  return {...base,...fresh,films,pending}
+ }
+ if(type==='rated'){refresh();return rated(library,id)}
+ if(type==='shelves'){
+  refresh()
+  chapters??=chaptersFor(library)
+  return chapters[+id]
+ }
+ if(type==='pick'){
+  refresh()
+  const today=new Date().toISOString().slice(0,10)
+  const candidates=library.filter(d=>d.media_type==='movie'&&d.runtime>=45&&d.runtime<=+id&&d.release_date&&d.release_date<=today&&(!+season||d.genre_ids?.includes(+season)))
+  // Smooth scores for films with few votes, then vary the shortlist between cache windows.
+  const ranked=candidates.map(d=>{
+   const n=d.vote_count||0
+   const score=(n*(d.vote_average||0)+500*5.5)/(n+500)
+   return {d,score:score+Math.random()*1.25}
+  }).sort((a,b)=>b.score-a.score)
+  return {results:ranked.slice(0,48).map(({d})=>d.id)}
  }
  if(type==='tonight'){
   const limit=Number(id)
-  const rows=db.prepare("select body from media where k glob 'movie/[0-9]*' and json_extract(body,'$.runtime') between 45 and ? and json_extract(body,'$.release_date')<=date('now') and json_extract(body,'$.poster_path') is not null order by random() limit 16").all(limit)
-  return {results:rows.map(({body})=>{const {id,title,release_date,poster_path,runtime,media_type}=JSON.parse(body);return {id,title,release_date,poster_path,runtime,media_type}})}
+  refresh()
+  const today=new Date().toISOString().slice(0,10)
+  const pool=library.filter(d=>d.media_type==='movie'&&d.runtime>=45&&d.runtime<=limit&&d.release_date&&d.release_date<=today)
+  for(let i=0;i<Math.min(pool.length,16);i++){
+   const j=i+Math.floor(Math.random()*(pool.length-i))
+   ;[pool[i],pool[j]]=[pool[j],pool[i]]
+  }
+  return {results:pool.slice(0,16)}
  }
  const cached=get.get(path)
  if(cached){
   if(cached.updated<Date.now()-86400000&&Number(id))schedule(path)
   const data=JSON.parse(cached.body)
-  if(data.director)data.directorSlug=personKey({name:data.director})
+  if(data.director){
+   data.directors=(data.directors?.length?data.directors:[{name:data.director,id:data.director_id}]).map(x=>({...x,slug:personKey(x)}))
+   data.directorSlug=data.directors[0].slug
+  }
   if(data.cast){
    for(const x of data.cast)x.slug=personKey(x)
   }

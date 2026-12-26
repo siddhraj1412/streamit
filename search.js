@@ -11,7 +11,8 @@ export function reopen(){
  db?.close()
  db=new DatabaseSync(indexFile(),{readOnly:true})
  byId=db.prepare('select title from titles where id=?')
-db.exec('pragma cache_size=-24000;pragma mmap_size=67108864')
+// A daily build writes the other file. Hold one read snapshot until reopen().
+ db.exec('pragma cache_size=-24000;pragma mmap_size=268435456;begin')
 exact=db.prepare('select id,title,term from titles where term=? limit 60')
 prefix=db.prepare('select id,title,term from titles where term>? and term<? limit 64')
 words=db.prepare('select id,title,term from titles where rowid in (select rowid from words where words match ? limit 180)')
@@ -54,8 +55,8 @@ export function search(params){
   const hasExact=[...matches.values()].some(x=>x.score===0)
   if(!hasExact||q.length<6){
    const addPrefix=()=>{for(const row of prefix.all(q,q+'\u{10ffff}'))add(row)}
-   if(q.length>=4)addPrefix()
-   if(query&&(q.length<4||matches.size<3)){
+   if(hasExact||q.length>=4)addPrefix()
+   if(query&&!hasExact&&(q.length<4||matches.size<3)){
     for(const row of words.all(query))add(row)
    }
    if(!matches.size)addPrefix()
